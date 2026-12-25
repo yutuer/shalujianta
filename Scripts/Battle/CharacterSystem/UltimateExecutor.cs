@@ -4,6 +4,7 @@ using System.Linq;
 using FishEatFish.Battle.Card;
 using FishEatFish.Battle.Core;
 using FishEatFish.Battle.Effects.Buffs;
+using FishEatFish.Battle.Enlighten;
 using FishEatFish.Scenes;
 
 namespace FishEatFish.Battle.CharacterSystem;
@@ -35,27 +36,33 @@ public static class UltimateExecutor
 
         var summary = new List<string>();
 
+        // ⚠️ **启灵（命座）对狂气爆发的修正**（珊 L3 / 克莱门汀 L1+L2 / 诺缔拉 L3 /
+        //   温柯尔 L3 / 卡茜亚 L2 / 詹金 L3 / 宁菲亚 L3 / 庞托斯 L1）
+        EnlightenUltimateAdjust adjust = EnlightenSystem.GetUltimateAdjust(owner);
+
         List<Enemy> aliveEnemies = GetAliveEnemies(enemies);
         List<Enemy> targets = ResolveTargets(skill, aliveEnemies);
 
-        ApplyDamage(skill, targets, summary);
-        ApplyDebuff(skill, targets, summary);
+        ApplyDamage(skill, targets, summary, adjust);
+        ApplyDebuff(skill, targets, summary, adjust);
         ApplyTriggerPoison(skill, targets, summary);
-        ApplyStrengthDown(skill, targets, summary);
+        ApplyStrengthDown(skill, targets, summary, adjust);
         ApplyHeal(skill, player, summary);
-        ApplyShield(skill, player, owner, summary);
+        ApplyShield(skill, player, owner, summary, adjust);
         ApplyShieldBonus(skill, player, summary);
-        ApplyCounter(skill, owner, summary);
-        ApplyCounterTrigger(skill, player, enemies, summary);
-        ApplyDrawCards(skill, player, summary);
+        ApplyCounter(skill, owner, summary, adjust);
+        ApplyCounterTrigger(skill, player, enemies, summary, adjust);
+        ApplyDrawCards(skill, player, summary, adjust);
         ApplyEnergy(skill, player, summary);
         ApplyRemoveSlowFromHand(skill, player, summary);
-        ApplyAddCardToHand(skill, player, owner, summary);
+        ApplyAddCardToHand(skill, player, owner, summary, adjust);
+        ApplySilverKeyEnergy(skill, owner, summary, adjust);
+        ApplyImmunity(player, summary, adjust);
         ApplyDeathResistance(skill, player, owner, summary);
         ApplyDisperseSelfVulnerable(skill, player, summary);
         ApplyDisperseSelfDebuff(skill, player, summary);
         ApplyStack(skill, owner, summary);
-        ApplyShuffleIntoDeck(skill, player, summary);
+        ApplyShuffleIntoDeck(skill, player, owner, summary);
         ApplyEnemyDamageReduction(skill, targets, summary);
 
         string result = summary.Count > 0 ? string.Join("，", summary) : "无实际效果";
@@ -100,9 +107,17 @@ public static class UltimateExecutor
     ///   现在满了就**不放**，并在执行摘要里写明「手牌已满」，
     ///   由 <c>BattleManager</c> 把摘要显示到战斗日志里给玩家看。
     /// </summary>
-    private static void ApplyAddCardToHand(UltimateSkill skill, Player player, CharacterPosition owner, List<string> summary)
+    private static void ApplyAddCardToHand(UltimateSkill skill, Player player, CharacterPosition owner, List<string> summary, EnlightenUltimateAdjust adjust)
     {
         if (string.IsNullOrEmpty(skill.AddCardToHandId) || skill.AddCardToHandCount <= 0 || player == null) return;
+
+        // ⚠️ 启灵：詹金 L3「黑色溶解」——「雾都街童」额外获得 1 张「布朗出动！」
+        int totalCount = skill.AddCardToHandCount;
+        if (adjust != null && adjust.ExtraAddCardToHandCount > 0)
+        {
+            totalCount += adjust.ExtraAddCardToHandCount;
+            GD.Print($"[UltimateExecutor] 【{skill.Name}】启灵：置入手牌 {skill.AddCardToHandCount} + {adjust.ExtraAddCardToHandCount} → {totalCount} 张");
+        }
 
         if (!CharacterCardLoader.TryGetCharacterCard(skill.AddCardToHandId, out Card.Card template))
         {
@@ -115,7 +130,7 @@ public static class UltimateExecutor
             : (owner?.Character?.CharacterId ?? "");
 
         int added = 0;
-        for (int i = 0; i < skill.AddCardToHandCount; i++)
+        for (int i = 0; i < totalCount; i++)
         {
             // ⚠️ 手牌上限 —— 与 Player.DrawCards 的规则一致（满了就抽不到）
             if (player.Hand.Count >= player.MaxHandSize)
@@ -129,6 +144,13 @@ public static class UltimateExecutor
 
             Card.Card card = template.Clone();
             card.OwnerCharacterId = ownerCharacterId;
+
+            // ⚠️ **命座等级**（D75 启灵）—— 静态型倍率靠它算（卡面与战斗同源）
+            if (owner?.Character != null)
+            {
+                card.OwnerEnlightenLevel = owner.Character.EnlightenLevel;
+                card.OwnerName = owner.Character.Name;
+            }
 
             // ⚠️ **覆盖算力消耗 + 附加「消耗」词缀**（D73：詹金「雾都街童」
             //   「将 3 张附加{{词条|消耗}}、算力消耗为 0 的「布朗出动！」置入手牌。」）
@@ -292,9 +314,17 @@ public static class UltimateExecutor
     /// <summary>
     /// 伤害结算
     /// </summary>
-    private static void ApplyDamage(UltimateSkill skill, List<Enemy> targets, List<string> summary)
+    private static void ApplyDamage(UltimateSkill skill, List<Enemy> targets, List<string> summary, EnlightenUltimateAdjust adjust)
     {
         int damage = skill.CalculatedDamage;
+
+        // ⚠️ 启灵：珊 L3「艺术狂欢」+25% / 克莱门汀 L1「叩响心智门扉」+20%
+        if (adjust != null && adjust.DamageMultiplier != 1f)
+        {
+            damage = Mathf.CeilToInt(damage * adjust.DamageMultiplier);
+            GD.Print($"[UltimateExecutor] 【{skill.Name}】启灵：伤害 ×{adjust.DamageMultiplier:F2} → {damage}");
+        }
+
         if (damage <= 0 || targets.Count == 0)
         {
             return;
@@ -320,7 +350,7 @@ public static class UltimateExecutor
     /// <summary>
     /// 附加减益（poison / weak / slow / silence）
     /// </summary>
-    private static void ApplyDebuff(UltimateSkill skill, List<Enemy> targets, List<string> summary)
+    private static void ApplyDebuff(UltimateSkill skill, List<Enemy> targets, List<string> summary, EnlightenUltimateAdjust adjust)
     {
         string debuffName = skill.ApplyDebuffName?.ToLower();
         if (string.IsNullOrEmpty(debuffName) || targets.Count == 0)
@@ -329,6 +359,17 @@ public static class UltimateExecutor
         }
 
         int buffValue = skill.CalculatedDebuffValue;
+
+        // ⚠️ 启灵：宁菲亚 L3「雪浪浮花」——「自我的葬仪」的中毒层数再提高攻击力 90%（满级 180%）
+        if (adjust != null && adjust.DebuffPercentBonus > 0f
+            && skill.DebuffValuePercent > 0 && skill.LinkedAttributes != null)
+        {
+            float percent = skill.DebuffValuePercent + adjust.DebuffPercentBonus;
+            buffValue = CardLevelSystem.CalculateAttributeLinkedValue(
+                skill.Level, skill.LinkedAttributes.Attack, percent / 100f);
+            GD.Print($"[UltimateExecutor] 【{skill.Name}】启灵：中毒层数百分比 {skill.DebuffValuePercent}% + {adjust.DebuffPercentBonus}% → {buffValue}");
+        }
+
         int buffDuration = skill.BuffDuration;
 
         foreach (Enemy enemy in targets)
@@ -397,11 +438,21 @@ public static class UltimateExecutor
     ///    狂气爆发以前只有「一个减益槽」，所以这类效果只能挂 pendingMechanics；
     ///    本轮加了这个槽位，「降低力量」就能真跑了。
     /// </summary>
-    private static void ApplyStrengthDown(UltimateSkill skill, List<Enemy> targets, List<string> summary)
+    private static void ApplyStrengthDown(UltimateSkill skill, List<Enemy> targets, List<string> summary, EnlightenUltimateAdjust adjust)
     {
         if (skill.StrengthDownPercent <= 0 || targets.Count == 0) return;
 
         int value = skill.CalculatedStrengthDown;
+
+        // ⚠️ 启灵：庞托斯 L1「向光之饵」——「无休猎宴」基础力量降低效果提高 5%
+        if (adjust != null && adjust.StrengthDownPercentBonus > 0f && skill.LinkedAttributes != null)
+        {
+            float percent = skill.StrengthDownPercent + adjust.StrengthDownPercentBonus;
+            value = CardLevelSystem.CalculateAttributeLinkedValue(
+                skill.Level, skill.LinkedAttributes.Defense, percent / 100f);
+            GD.Print($"[UltimateExecutor] 【{skill.Name}】启灵：力量降低 {skill.StrengthDownPercent}% + {adjust.StrengthDownPercentBonus}% → {value}");
+        }
+
         if (value <= 0) return;
 
         int duration = skill.StrengthDownDuration > 0 ? skill.StrengthDownDuration : skill.BuffDuration;
@@ -422,14 +473,54 @@ public static class UltimateExecutor
     }
 
     /// <summary>
+    /// **获得银钥能量**（启灵：克莱门汀 L2「灵魂治愈之旅」——
+    /// 「生命重构治疗」额外获得 200% 克莱门汀银钥充能的银钥能量）。
+    ///
+    /// ⚠️ 银钥数是**战斗场景**里的状态，狂气爆发执行器拿不到场景 →
+    ///    走 <see cref="EnlightenSystem.AddSilverKeyEnergy"/> 的全局接收口。
+    /// </summary>
+    private static void ApplySilverKeyEnergy(UltimateSkill skill, CharacterPosition owner, List<string> summary, EnlightenUltimateAdjust adjust)
+    {
+        if (adjust == null || adjust.SilverKeyEnergyPercent <= 0f) return;
+
+        if (owner?.Character == null)
+        {
+            GD.PrintErr($"[UltimateExecutor] 【{skill.Name}】银钥能量需要归属角色，已跳过");
+            return;
+        }
+
+        float charge = owner.Character.BaseSilverKeyCharge;
+        double raw = (double)charge * adjust.SilverKeyEnergyPercent / 100.0;
+        int energy = Mathf.CeilToInt((float)raw);
+        if (energy <= 0) return;
+
+        EnlightenSystem.AddSilverKeyEnergy(energy);
+        GD.Print($"[UltimateExecutor] 【{skill.Name}】启灵：获得 {energy} 点银钥能量（银钥充能 {charge:F1} × {adjust.SilverKeyEnergyPercent:F0}%）");
+        summary.Add($"获得{energy}银钥能量");
+    }
+
+    /// <summary>
+    /// **释放后自身免疫脆弱 / 虚弱 / 易伤 1 回合**（启灵：诺缔拉 L3「模糊的梦想」）。
+    /// </summary>
+    private static void ApplyImmunity(Player player, List<string> summary, EnlightenUltimateAdjust adjust)
+    {
+        if (player == null) return;
+        if (adjust == null || !adjust.ImmuneDebuffs) return;
+
+        // ⚠️ 状态名按**状态对象**里的 EffectName 比对（Weak / Vulnerable）
+        player.SetImmunity(new[] { "Weak", "Vulnerable" }, 1);
+        summary.Add("自身免疫虚弱与易伤 1 回合");
+    }
+
+    /// <summary>
     /// **把衍生卡洗进抽牌堆**（D73：卡斯托尔「不屈的孤嚎鸟」：「将 3 张「黑羽」洗入抽牌堆。」）。
     /// </summary>
-    private static void ApplyShuffleIntoDeck(UltimateSkill skill, Player player, List<string> summary)
+    private static void ApplyShuffleIntoDeck(UltimateSkill skill, Player player, CharacterPosition owner, List<string> summary)
     {
         if (string.IsNullOrEmpty(skill.ShuffleCardId) || skill.ShuffleCount <= 0 || player == null) return;
 
         int inserted = player.InsertCardsToDeckTop(
-            skill.ShuffleCardId, skill.ShuffleCount, skill.ShuffleCost, skill.ShuffleConsume, skill.Level);
+            skill.ShuffleCardId, skill.ShuffleCount, skill.ShuffleCost, skill.ShuffleConsume, skill.Level, owner);
 
         GD.Print($"[UltimateExecutor] 【{skill.Name}】将 {inserted} 张「{skill.ShuffleCardId}」洗入抽牌堆");
         summary.Add($"将{inserted}张衍生卡洗入抽牌堆");
@@ -563,7 +654,7 @@ public static class UltimateExecutor
     /// <summary>
     /// 护盾结算
     /// </summary>
-    private static void ApplyShield(UltimateSkill skill, Player player, CharacterPosition owner, List<string> summary)
+    private static void ApplyShield(UltimateSkill skill, Player player, CharacterPosition owner, List<string> summary, EnlightenUltimateAdjust adjust)
     {
         int shield = skill.CalculatedShield;
         if (shield <= 0)
@@ -580,6 +671,14 @@ public static class UltimateExecutor
         // ⚠ 「**施加的**护盾提高 50%」→ 狂气爆发给的护盾也是「施加的护盾」，
         // 一样要乘觉醒倍率（卡牌的护盾走 CardEffectEngine.ShieldGainMultiplier，两边口径一致）
         float multiplier = owner != null ? owner.ShieldGainMultiplier : 1f;
+
+        // ⚠️ 启灵：珊 L3「艺术狂欢」+25% / 温柯尔 L3「死而后生」+25%
+        if (adjust != null && adjust.ShieldMultiplier != 1f)
+        {
+            multiplier *= adjust.ShieldMultiplier;
+            GD.Print($"[UltimateExecutor] 【{skill.Name}】启灵：护盾 ×{adjust.ShieldMultiplier:F2}");
+        }
+
         int finalShield = Mathf.CeilToInt((float)((double)shield * multiplier));
         if (finalShield <= 0) return;
 
@@ -611,7 +710,7 @@ public static class UltimateExecutor
     /// wiki 原文：「获得 <font color=#b75a64>[攻击力*50%]</font> 层{{词条|反击}}。」
     /// → 层数挂在**释放者身上**（永久层）。
     /// </summary>
-    private static void ApplyCounter(UltimateSkill skill, CharacterPosition owner, List<string> summary)
+    private static void ApplyCounter(UltimateSkill skill, CharacterPosition owner, List<string> summary, EnlightenUltimateAdjust adjust)
     {
         if (skill.CounterGainPercent <= 0) return;
 
@@ -622,6 +721,14 @@ public static class UltimateExecutor
         }
 
         float stacks = skill.CalculatedCounterGain;
+
+        // ⚠️ 启灵：温柯尔 L3「死而后生」——「无形迁移」获得的反击提高 25%
+        if (adjust != null && adjust.CounterGainMultiplier != 1f)
+        {
+            stacks = (float)((double)stacks * adjust.CounterGainMultiplier);
+            GD.Print($"[UltimateExecutor] 【{skill.Name}】启灵：反击 ×{adjust.CounterGainMultiplier:F2}");
+        }
+
         if (stacks <= 0f) return;
 
         // ⚠ 用**实际获得**的层数（已含「施加的反击提高 X%」倍率），别用未乘倍率的原始值
@@ -635,7 +742,7 @@ public static class UltimateExecutor
     ///
     /// → 对每个**活着的敌人**造成「队伍当前总反击 × 百分比」的**纯粹伤害**。
     /// </summary>
-    private static void ApplyCounterTrigger(UltimateSkill skill, Player player, Enemy[] enemies, List<string> summary)
+    private static void ApplyCounterTrigger(UltimateSkill skill, Player player, Enemy[] enemies, List<string> summary, EnlightenUltimateAdjust adjust)
     {
         if (skill.CounterTriggerPercent <= 0) return;
         if (player == null) return;
@@ -648,10 +755,19 @@ public static class UltimateExecutor
             return;
         }
 
+        // ⚠️ 启灵：诺缔拉 L3「模糊的梦想」——「整装待发」触发反击倍率 +50%
+        float triggerMultiplier = 1f;
+        if (adjust != null && adjust.CounterTriggerMultiplier != 1f)
+        {
+            triggerMultiplier = adjust.CounterTriggerMultiplier;
+            GD.Print($"[UltimateExecutor] 【{skill.Name}】启灵：触发反击 ×{triggerMultiplier:F2}");
+        }
+
         List<Enemy> alive = GetAliveEnemies(enemies);
         if (alive.Count == 0) return;
 
-        int damage = Mathf.CeilToInt(teamCounter * skill.CounterTriggerPercent / 100f);
+        double raw = (double)teamCounter * skill.CounterTriggerPercent / 100.0 * triggerMultiplier;
+        int damage = Mathf.CeilToInt((float)raw);
         if (damage <= 0) return;
 
         GD.Print($"[UltimateExecutor] 【{skill.Name}】对所有敌人触发反击：队伍总反击 {teamCounter:F1} 层 × {skill.CounterTriggerPercent}% → {damage} 点纯粹伤害（{alive.Count} 个目标）");
@@ -667,9 +783,17 @@ public static class UltimateExecutor
     /// <summary>
     /// 抽牌结算
     /// </summary>
-    private static void ApplyDrawCards(UltimateSkill skill, Player player, List<string> summary)
+    private static void ApplyDrawCards(UltimateSkill skill, Player player, List<string> summary, EnlightenUltimateAdjust adjust)
     {
         int drawCount = skill.CalculatedDrawCount;
+
+        // ⚠️ 启灵：卡茜亚 L2「障眼法」——「魔术嘉年华」额外抽 1 张牌
+        if (adjust != null && adjust.ExtraDrawCount > 0)
+        {
+            drawCount += adjust.ExtraDrawCount;
+            GD.Print($"[UltimateExecutor] 【{skill.Name}】启灵：抽牌 +{adjust.ExtraDrawCount} → {drawCount} 张");
+        }
+
         if (drawCount <= 0)
         {
             return;

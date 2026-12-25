@@ -10,9 +10,9 @@
 |---|---|
 | 引擎 | Godot 4.6.1-stable **mono**（.NET 8.0 / `net8.0`） |
 | 仓库 | <https://github.com/yutuer/shalujianta.git>（分支 `main`） |
-| 规模 | 173 个 C# 脚本 / 34,484 行（非空行） · 58 个 `.tscn` · 16 张 JSON 数据表 |
+| 规模 | 176 个 C# 脚本 / 36,274 行（非空行） · 58 个 `.tscn` · 17 张 JSON 数据表 |
 | 原始需求 | [`docs/原始策划案.md`](docs/原始策划案.md) |
-| 当前迭代 | [`docs/开发计划.md`](docs/开发计划.md) · 76 个条目 |
+| 当前迭代 | [`docs/开发计划.md`](docs/开发计划.md) · 77 个条目 |
 
 ---
 
@@ -253,7 +253,7 @@ MainMenu
 4. **改完代码必须 `dotnet build` 通过**再让用户测
 5. **六边形坐标常量见 §3.3**
 
-> 这 5 条之外，历史上踩过的 141 个坑（`.tscn` 漏绑脚本、无头环境模拟点击失效、git push 上传大文件、PowerShell 编码……）都记在 [`docs/踩坑记录.md`](docs/踩坑记录.md)。
+> 这 5 条之外，历史上踩过的 144 个坑（`.tscn` 漏绑脚本、无头环境模拟点击失效、git push 上传大文件、PowerShell 编码……）都记在 [`docs/踩坑记录.md`](docs/踩坑记录.md)。
 
 ---
 
@@ -422,6 +422,7 @@ powershell -ExecutionPolicy Bypass -File tools\check-task-stats.ps1
 
 | 日期 | 内容 |
 |---|---|
+| 2026-12-26 | **D75 命座（启灵）1~3 级：21 个角色的启灵机制落地** —— 主人 2026-12-26：「**去查下wiki, 目前做下每个角色的命座机制, 它能给玩家的技能带来变化. 目前1个本体角色+3次命座强化,就能补全技能, 先做到这里. 后续的+7解锁大招增益, 以及+15之后的增益以后再说**」。**① 范围**：本项目的**命座 = wiki 的「启灵」**；本轮只做**启灵 1/2/3 级**（**启灵 7 的「解锁大招增益」、启灵 15 之后的增益都留到以后**），**21 角色 × 3 级 = 63 条**。**② 数据**：新增 `Data/enlighten.json`（每条含 `level`/`name`/`description`/`status`/`pending[]`，`status` ∈ `implemented`/`partial`/`pending`），是全项目启灵的**唯一真相源**。**③ 关键口径修正**（逐条核对 wiki 原文得出）：wiki 的「攻击力×10%（启灵1：×15%）」这类倍率**必须先乘百分比再算数值** —— 先按 10% 取整再乘 1.5 恰好也是 26（看不出错），换成 22.5% 就差 1 点（**§142**）；**静态倍率放 `CardEffectCalculator` → 卡面与战斗同源**（卡面写 15%，战斗就打 15%，不许说假话）；**动态型修正**（詹金 L1 累计、卡斯托尔 L3 每 3 张黑羽、温柯尔 L2 下回合护盾）出牌前算成 `EnlightenAdjust` 交引擎并写进战斗日志；**狂气取整用 ceil**（凯蒂古拉 L1 wiki 写 7.5 → 8）；**计数状态放 `CharacterPosition` 而不是卡上**（克隆卡牌会重置运行时计数，**§143**）。**④ 代码**：新增 `Scripts/Battle/Enlighten/`（`EnlightenConfig` / `EnlightenAdjust` / `EnlightenSystem` 约 1100 行）；改 13 处 —— `CharacterDefinition` 加 `EnlightenLevel` · `CharacterPosition` 加启灵计数器（`turn.` 前缀每回合清）· `Attacker` + `CharacterCardLoader` **补上卡的归属与命座等级**（原来衍生卡的狂气会掉到第一个角色位）· `UltimateExecutor` 吃 `EnlightenUltimateAdjust` + 新增免疫与银钥能量 · `CardEffectEngine` 吃 `Adjust`（额外命中 / 额外护盾 / 额外狂气 / 额外重复）· `RageManager.GetRageForCard` 吃静态倍率 · `Player` 加免疫系统 · `BattleManager` 挂战斗/回合/出牌钩子 + 公开入口 + 调试钩子 · `CharacterSelection` 加「**命座 0/3**」循环按钮 · `CharacterGallery` 显示命座；`Data/character_cards.json` 珈伦「蟾蜍炖菜」中毒 **30 → 20**、治疗 **15 → 10**（**还原本体值**，启灵 2 由 ×1.5 动态放大回 wiki 的 30% / 15%）。**⑤ 实现状态**：63 条 → **implemented 31 / partial 12 / pending 20**；**三级全实现**的 6 人：波吕克斯 / 珈伦 / 菲茵特 / 詹金 / 卡斯托尔 / 凯刻斯；**三级全 pending** 的 3 人：泰旖丝 / 莱克 / 希洛（依赖项目**没有的底层系统** → **登记，不硬凑近似**）。**⑥ 实测**：`dotnet build` 0 错 1 警告；三个校验脚本全 PASS；headless 数值探针 **37 条断言全 PASS**（凯蒂古拉 L1 伤害 26 / 狂气 8（0 命对照 17 / 5）· 珈伦 L2 中毒 29 / 治疗 17 · 宁菲亚 L1 48 / L2 41 · 庞托斯 L2 50 · 菲茵特 L2 16 · 凯刻斯 L2 41 · 波吕克斯 L1 战斗开始置「圣心」· 波吕克斯 L3「圣心」第 3 次打出置位 + 下一张指令卡护盾 ×2 = 32 · 凯刻斯 L3 回合末回血 12 …）。⚠️ 首轮探针有 3 条断言失败，**查下来全是探针自己的设置问题，不是引擎 bug**：满血时 `Player.Heal` 被钳到 0（**§144**）+ `DebugAddCardsToHand` 每次克隆新卡导致 `UsedCount` 归零、永远到不了「第 3 次」（**§143**）+ 能量不足。**⑦ 文档**：新增踩坑 **§142~§144**，开发计划加 D75 条目（**77 个条目**）。**遗留**：启灵 7 / 启灵 15 未做；泰旖丝 / 莱克 / 希洛 3 级全 pending；庞托斯「纵魇掠袭」X=2 仍待主人确认；波吕克斯本体属性口径主人已说先不改。 |
 | 2026-11-13 | **D72 徐「入骨相思」的触发中毒口径改写 + 「降低 XX 点力量」的忠实实现（5 处统一）** —— 主人 2026-11-13 就 D71 留下的两条给出纠正：① 「**这个的意思是对方身上有多少层的毒, 就给对方造成 80%* 毒层数的伤害. 因为之前毒的伤害就是使用层数直接计算的**」→ 原来实现成了「施加攻击力×80% 层中毒」= **理解错了**；② 「**徐的技能说明里面没有衰竭啊, 而是降低 xx 力量. 其次, 为什么防御力*30% 没有计算出确切的值呢, 而是写着"防御力*30%", 好像她的必杀技也有同样的问题**」。**① 先查灰机 wiki 词条主表**（`Data:词条.json`，Chrome headless 抓）：**「衰竭」的 `displayname` 就是「力量」**（desc =「降低造成的主动伤害和触腕伤害。」）→ 技能说明里确实没有「衰竭」，写的是「降低 XX 点**力量**」，而且**力量是百分比型**（N 点 = 伤害 ±N%）；**「虚弱」是另一条减益**（每层固定 −25%），拿它近似是错的。**② 主人拍板 3 项**（`ask_user`）：触发中毒后**毒层保留**（回合末照常再结算一次）／「降低力量」**忠实 wiki**（新增百分比型 `StrengthDownDebuff`，不是复用 `weak`）／**5 处统一**修。**③ 引擎改动 9 处**：新增 `StatusEffect.ModifyOutgoingDamage`（改「**自己造成的**」伤害，与 `ModifyDamageEnemy`（改「受到的」）分开，§133）+ `StrengthDownDebuff` + `Enemy.CalculateOutgoingDamage` / `GetPoisonStacks()` + `CardEffect.DefensePercent`（按**施法者防御力**百分比算，§132）+ 新效果类型 `triggerPoison`（按目标毒层数 × 百分比造成纯粹伤害，**不消耗毒层**）+ 卡面与狂气爆发**两条链路**都加 `{strengthDown}` 占位符 + 狂气爆发加**第二个减益槽**「降低力量」。**④ 数据改动 5 处**（徐「寄吻于扇」34 / 徐「夜雾下的情誓」46 / 菲茵特「养分汲取」20 / 图鲁「螺湮重临」54 / 菲茵特启灵7 文案），文案从「防御力×N% 点衰竭」改成「**{strengthDown} 点力量**」并算出确切值。**⑤ 实测**：4 张卡 L1/L6 数值全对（17/34 · 10/20 · 27/54 · 23/46）、触发中毒 100 层 → **80 点纯粹伤害且毒层仍 100**、狂气爆发挂上「力量降低 46 + 中毒 196」、`xu_team` 战斗 0 ERROR；`dotnet build` 0 错 1 警告、三个校验脚本全 PASS。新增踩坑 **§131（wiki 词条的 `displayname` 才是界面上的名字）/ §132（减益百分比有两种基数：攻击力 / 施法者防御力）/ §133（降「造成的伤害」要新开 `ModifyOutgoingDamage`）**。⚠️ **遗留**：图鲁「螺湮重临」的「静海姿态」触发条件仍未实现 → 该「降低力量」目前无条件生效；希洛狂气爆发的「驱散力量降低」通道未做；本项目 `weak`（flat 攻击力 −N 点）与 wiki「虚弱」（每层 −25%）本就不一致，本轮未动。 |
 | 2026-11-24 | **D74 新增 5 个 wiki 角色：凯蒂古拉 / 宁菲亚 / 凯刻斯 / 庞托斯 / 卡茜亚** —— 主人 2026-11-24：「**继续制作凯蒂古拉, 宁菲亚, 凯刻斯, 庞托斯, 卡茜亚**」。**① 实现深度**：沿用 D71 / D73 口径 —— 数据全落地 + 忠实实现能实现的机制 + 新机制**逐条登记 `pendingMechanics`**，**不硬凑近似**。**② wiki 抓取**：`tools/wiki-character.ps1 -Names '凯蒂古拉,宁菲亚,凯刻斯,庞托斯,卡茜亚'` 5 个全部成功；本轮 wiki 的 `attributes[]` **直接带 `field` 名**（BaseCritRate / BaseDomainMastery / BaseSilverKeyCharge / BaseBlackMarkDrop / BaseRageReturn …）→ 可**机械映射**到 `characters.json`，不用人工抄。**③ 引擎扩展 8 组**：`CardEffect.PercentFloat` + `EffectivePercent`（**22.5% 小数百分比精确落地**，§118）· `PoisonEqualDamage`（**伤害等量中毒**）· 新效果类型 `addCardsToHand`（**置入手牌**多张指定卡，克隆模板 → **继承来源卡等级** → 挂归属角色 + 关联属性 → 守手牌上限）· 新效果类型 `shuffleHandToDeck` + `Player.ShuffleHandToDeck()`（整手牌洗回抽牌堆 + 可选抽等量）· `TargetType.HighestHp` / `LowestHp` + `EnemyManager.GetHighestHpEnemy/GetLowestHpEnemy` · `CharacterPosition.AwakeningCounterGain` + `awakeningCounterGainPercent`（觉醒时按觉醒卡等级算一次）· `awakeningRageGainPerLevel`（每出牌狂气 = value + perLevel×(等级−1)）· 狂气爆发 `TriggerPoisonPercent` + `ApplyTriggerPoison`（**毒层数 ×% 的纯粹伤害**，不消耗毒层、不乘等级系数）。**④ 数据**：`characters.json` **16 → 21 个角色**、`character_cards.json` **85 → 114 张卡**（+29，含庞托斯 4 张附属卡）、`ultimates.json` **28 → 33 条**、`dev_scenarios.json` **32 → 38 个预设**。**⑤ 美术**：5 人配色 + 5 个头像 + 25 张卡面插画 + 5 张占位立绘（胸章用 5 个**未被占用**的形状：triangleDown / ellipse / ring / star5 / crown；`generate-placeholder-svg.ps1 -Only kathigu,nymphaea,caecus,pontos,casiah` → **只新增、没覆盖任何旧资源**，§112）；4 张附属卡用 `artCardId` 借用所属角色的专属卡插画。**⑥ 实测**：`dotnet build` 0 错 1 警告；三个校验脚本全 PASS；headless 数值探针逐项核对（夜潮汹涌 22.5% → 伤害 **54** = ceil(120×0.225×2) + **54 层中毒**；驭魇哨音 → 手牌 0→3 且**继承等级 6**；统统消失！→ 3 张洗回 + 抽 3 张；蜕变之躯 → 觉醒反击 0→**12.4** = 124×10%；沉逝苦海 → 每出牌狂气 5+1×5 = **10**；凯蒂古拉狂气爆发 → 全体 **334** = 167×200%）；**8 个战斗预设**（5 个单角色 + `d74_team` + `d73_team` + `default`）**全部队伍正确、日志 0 条 ERROR**。**⑦ 顺手抓出一个真 bug**（探针打印 `shuffleHandToDeck=False` 暴露）：**效果类型名与同名布尔开关撞车** —— effect 的 `type` 已是 `shuffleHandToDeck`，loader 又把 bool 字段绑在**同名但语义不同**的独立键上 → 数据表里没那个键 → 恒 false → **洗回手牌功能静默失效**（不报错、不日志、卡面正常）→ 删掉冗余字段（§138）。新增踩坑 **§138~§141**。⚠️ **遗留**：庞托斯「纵魇掠袭」的「X」按 **X = 2** 实现（wiki 全文没给定义）；卡茜亚「魔术嘉年华」的「x%」**不实现**（wiki 没给值 + 本项目没有「提高自身基础伤害」的通道）→ 两条都在 `pendingMechanics` 标注待主人拍板。 |
 | 2026-11-14 | **D73 新增 5 个 wiki 角色：墨菲 / 詹金 / 温柯尔 / 克莱门汀 / 卡斯托尔** —— 主人 2026-11-14：「**根据wiki说明来 增加 墨菲, 詹金, 温柯尔, 克莱门汀, 卡斯托尔 这5个角色**」。**① 实现深度**：`ask_user` 问卷拍板「**按 D71 同款口径** —— 数据全落地，10~12 处引擎扩展，新机制逐条登记 `pendingMechanics`」（明确没选「全量实现」和「最省」）。**② wiki 抓取**：`tools/wiki-character.ps1 -Names '墨菲,詹金,温柯尔,克莱门汀,卡斯托尔'` 5 个全部成功；⚠️ 踩到两个字段命名的坑 —— 狂气爆发的等级效果字段是 **`狂气效果1..6`**（不是「狂气爆发效果N」）、技能卡是 **`技能1（右）/ 技能2（左）`**。**③ 引擎扩展 6 组**：`shuffleIntoDeck`（洗牌入抽牌堆，衍生卡**继承来源卡等级**）· `shield` 效果上的 `DiscardShieldBonusPercent`（**弃牌换护盾必须是字段、不能另起效果类型**，否则卡面 `{shield}` 取不到值显示 0）· `shield` 的 `HealthPercent`（护盾含「最大生命百分比」）· `TargetType.Random`（**随机目标每次命中重新抽**，以前「random」被错误映射成 `Position`）· 狂气爆发的 `Shuffle*` / `AddCardCost` / `AddCardConsume` / `EnemyDamageReduction*`。**④ 数据**：`characters.json` 16 个角色、`character_cards.json` **85 张卡**（+27）、`ultimates.json` 28 条（+5）、`dev_scenarios.json` 32 个预设（+6）。**⑤ 实测**：`dotnet build` 0 错 1 警告；三个校验脚本全 PASS；headless 数值探针逐项核对（墨菲圣女作成盾 23 = 防御 158×10% + 体质 131×5%；温柯尔精神重建弃 3 张 → 基础 26 → 实际 65；克莱门汀狂气爆发全体 447 = 攻击 149×300%；卡斯托尔狂气爆发盾 143 = 158×45%×2 + 洗 3 张黑羽）；`d73_team` / `castor_team` 两个战斗预设卡组全对、日志无 ERROR。**⑥ 未实现机制 66 条**逐条登记 `pendingMechanics`（卡牌 56 + 狂气爆发 10）。⚠️ **詹金的「X」仍待主人确认**（wiki 把「集结鼠群」的算力消耗写成 `X`、「鼠群冲击」的命中次数写成 `X + 4 次`，全文没给 X → 本轮按 **X = 1** 实现）。新增踩坑 **§134~§137**。 |
@@ -521,7 +522,7 @@ powershell -ExecutionPolicy Bypass -File tools\check-task-stats.ps1
 |---|---|
 | **本文** | 主干：现状 / 架构 / 进度 / 下一步 |
 | `.trae/rules/project_rules.md` | **开发铁律**（第一准则、UI 规范、日志规范、六边形常量） |
-| `docs/开发计划.md` | **迭代执行计划**：需求→开发→验证三步流程 + 76 个条目 + 重要度/难度排序 + 参考图索引 |
+| `docs/开发计划.md` | **迭代执行计划**：需求→开发→验证三步流程 + 77 个条目 + 重要度/难度排序 + 参考图索引 |
 | `tasks.md` | 134 行任务清单 + 依赖 + 状态 |
 | `GameDesign.md` | 完整策划案 18 章 + 未完成功能清单 |
 | `checklist.md` | 12 大类验收清单 |
@@ -530,7 +531,7 @@ powershell -ExecutionPolicy Bypass -File tools\check-task-stats.ps1
 
 | 路径 | 内容 |
 |---|---|
-| `docs/踩坑记录.md` | **141 条真实踩坑与规矩**（改代码前扫一眼） |
+| `docs/踩坑记录.md` | **144 条真实踩坑与规矩**（改代码前扫一眼） |
 | `docs/卡牌设计.md` | **卡牌设计总表** —— 16 角色 × 5 张卡的现状盘点 + 等级数值口径 + 截图规格 + 待填总表 |
 | `docs/新角色接入指南.md` | **造一个新可玩角色的完整清单** —— 主人要提供哪些截图（照波吕克斯那套的文件名）+ 我要改哪 5 处 + 校验与实测清单 |
 | `docs/战斗场景改造计划.md` | **战斗场景改造计划**（🟢 P0~P2 已实施）—— 参考图对比 + 分批排期 + 美术缺口 |

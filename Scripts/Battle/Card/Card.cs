@@ -393,6 +393,25 @@ public partial class Card : Resource, ICardLevelable
 	/// </summary>
 	public string OwnerCharacterId { get; set; } = "";
 
+	/// <summary>
+	/// **这张卡属于的角色当前是几命**（运行时状态）——
+	/// 启灵（命座）里「静态型」的倍率（凯蒂古拉 L1 的 ×1.5）靠它算，
+	/// 所以**卡面显示与战斗结算走同一条路**（不会出现「卡面写一套、战斗给另一套」）。
+	///
+	/// ⚠️ 0 = 本体（没命座）。克隆时不带（模板永远是 0，由建卡的一方按角色赋值）。
+	/// </summary>
+	public int OwnerEnlightenLevel { get; set; } = 0;
+
+	/// <summary>
+	/// **临时算力消耗降低**（运行时状态）——
+	/// 波吕克斯 L2「每打出 1 张「圣心」，下次「离垢的审判」算力消耗降低 1 点」、
+	/// 卡斯托尔 L2「本回合每打出 1 张「黑羽」，「穿行永夜」算力消耗降低 1 点」。
+	///
+	/// ⚠️ 每次出牌前由 <c>EnlightenSystem.GetCostReduction</c> 重算，
+	/// 所以**上一张牌留下的旧值要先清零**（否则会叠着算）。
+	/// </summary>
+	public int TempCostReduction { get; set; } = 0;
+
     /// <summary>
     /// **卡牌类型**（指令 / 衍生 / 灵知觉醒）—— 决定卡面文案与效果的呈现方式。
     /// 数据表字段：<c>cardType</c>
@@ -534,15 +553,17 @@ public partial class Card : Resource, ICardLevelable
 	}
 
 	/// <summary>
-	/// **按当前状态重算算力消耗** = 基础消耗 + 迟缓层数 + 保留叠层数。
+	/// **按当前状态重算算力消耗** = 基础消耗 + 迟缓层数 + 保留叠层数 − 临时降费。
 	///
-	/// 两个加费来源（参考游戏）：
+	/// 三个加费来源（参考游戏）：
 	///   - 「⏱迟缓」：使卡牌的算力消耗提高（珈伦的狂气爆发会移除它）
 	///   - 保留叠层：回合结束还在手里就 +1（珈伦「静默守望」）
+	/// 减费来源：
+	///   - 启灵（命座）的临时降费（波吕克斯 L2 / 卡斯托尔 L2）
 	/// </summary>
 	public void RecalcCost()
 	{
-		Cost = Mathf.Max(0, BaseCost + SlowStacks + RetainStackCount);
+		Cost = Mathf.Max(0, BaseCost + SlowStacks + RetainStackCount - TempCostReduction);
 	}
 
 	public void ReduceCost(int amount)
@@ -577,6 +598,8 @@ public partial class Card : Resource, ICardLevelable
 			RetainStackCount = 0,
 			SlowStacks = 0,
 			OwnerCharacterId = "",
+			OwnerEnlightenLevel = 0,
+			TempCostReduction = 0,
 			IsRetain = IsRetain,
 			IsAttack = IsAttack,
 			IsAreaAttack = IsAreaAttack,

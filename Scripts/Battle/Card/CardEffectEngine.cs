@@ -6,6 +6,7 @@ using FishEatFish.Battle.CharacterSystem;
 using FishEatFish.Battle.Core;
 using FishEatFish.Battle.Effects;
 using FishEatFish.Battle.Effects.Buffs;
+using FishEatFish.Battle.Enlighten;
 using FishEatFish.Scenes;
 
 namespace FishEatFish.Battle.Card
@@ -37,8 +38,28 @@ namespace FishEatFish.Battle.Card
 		/// <summary>战斗日志</summary>
 		public Action<string, LogType> Log { get; set; }
 
+		/// <summary>
+		/// **战斗场景**（可选）—— 启灵（命座）里有几条要往战斗场景拿状态
+		///（加银钥能量、记战斗日志）。没有它那些启灵就只算数值不写日志。
+		/// </summary>
+		public BattleManager BattleManager { get; set; }
+
 		/// <summary>这张卡打出后是否「消耗」（不进弃牌堆）—— 由引擎按词缀设置</summary>
 		public bool CardConsumed { get; set; }
+
+		/// <summary>
+		/// **启灵（命座）对这张卡的修正** —— 由 <c>BattleManager</c> 在出牌前算好传进来。
+		///
+		/// ⚠️ **每次出牌只算一次**（<c>EnlightenSystem.GetAdjust</c>），
+		/// 否则「每回合只能触发 1 次」那类计数器会被重复消耗。
+		/// </summary>
+		public EnlightenAdjust Adjust { get; set; } = new EnlightenAdjust();
+
+		/// <summary>
+		/// **获得银钥能量**的回调（珈伦 L3「发酵料理书」、克莱门汀 L2「灵魂治愈之旅」）。
+		/// 由 <c>BattleManager</c> 提供实现（银钥数是战斗场景里的状态）。
+		/// </summary>
+		public Action<int> AddSilverKeyEnergy { get; set; }
 
 		/// <summary>
 		/// **本次结算累计造成的伤害** —— 出血按它算层数（出血 = 本次伤害的 N%）。
@@ -97,7 +118,17 @@ namespace FishEatFish.Battle.Card
 			//     有的话再看「本场战斗是否触发过死亡抵抗」→ 决定整串效果跑 1 遍还是 2 遍。
 			int repeat = GetRepeatCount(effects);
 
-			for (int r = 0; r < repeat; r++)
+			// ⚠️ **启灵（命座）的「额外生效 N 次」**（波吕克斯 L3「神启新约」：
+			//   「圣心」第 3 次打出消耗时，使自身下一张指令卡额外生效 1 次）
+			//   → 在「死亡抵抗额外生效」的基础上**再叠加**。
+			int extraRepeat = ctx.Adjust != null ? ctx.Adjust.ExtraRepeatCount : 0;
+			int totalRepeat = repeat + extraRepeat;
+			if (extraRepeat > 0)
+			{
+				GD.Print($"[CardEffectEngine] 启灵：{card.Name} 额外生效 {extraRepeat} 次（共 {totalRepeat} 遍）");
+			}
+
+			for (int r = 0; r < totalRepeat; r++)
 			{
 				for (int i = 0; i < effects.Count; i++)
 				{
@@ -227,7 +258,33 @@ namespace FishEatFish.Battle.Card
 			int damage = CardEffectCalculator.CalculateDamage(card, effect, ctx.Attributes);
 			if (damage <= 0) return;
 
+			// ⚠️ **启灵（命座）的伤害修正** ——
+			//   静态倍率（凯蒂古拉 L1 ×1.5 / 宁菲亚 L2 ×1.5 / 庞托斯 L2 ×1.25）**已经在**
+			//   <c>CardEffectCalculator.CalculateDamage</c> 里算好（卡面与战斗同源）；
+			//   这里只处理**动态型**：额外固定伤害（詹金 L1）与最终伤害倍率（卡斯托尔 L3）。
+			EnlightenAdjust adjust = ctx.Adjust;
+			if (adjust != null)
+			{
+				if (adjust.ExtraFlatDamage > 0)
+				{
+					damage += adjust.ExtraFlatDamage;
+				}
+				if (adjust.DamageMultiplier != 1f)
+				{
+					damage = Mathf.CeilToInt(damage * adjust.DamageMultiplier);
+				}
+			}
+
 			int hits = Math.Max(1, effect.HitCount);
+
+			// ⚠️ 启灵：额外命中次数
+			//   （菲茵特 L1「双生之星」：「基础打击」造成 2 次伤害；
+			//     墨菲 L1「隐忍的叛逆」：每有 2 条触腕额外造成 1 次伤害）
+			if (adjust != null && adjust.ExtraHits > 0)
+			{
+				hits += adjust.ExtraHits;
+			}
+
 			string hitText = hits > 1 ? $"（{hits}次）" : "";
 
 			// ⚠️ **罪印**：波吕克斯身上的罪印层数 → 这次伤害附带 S% 出血
@@ -355,12 +412,14 @@ namespace FishEatFish.Battle.Card
 				}
 			
 				Card instance = template.Clone();
-					instance.Level = Mathf.Clamp(card.Level, 1, instance.MaxLevel);
-					if (ctx.RageTarget?.Character != null)
-					{
+				instance.Level = Mathf.Clamp(card.Level, 1, instance.MaxLevel);
+				if (ctx.RageTarget?.Character != null)
+				{
 					instance.OwnerCharacterId = ctx.RageTarget.Character.CharacterId;
-						instance.LinkedAttributes = ctx.RageTarget.Character.GetAttributes();
-					}
+					instance.OwnerName = ctx.RageTarget.Character.Name;
+					instance.OwnerEnlightenLevel = ctx.RageTarget.Character.EnlightenLevel;
+					instance.LinkedAttributes = ctx.RageTarget.Character.GetAttributes();
+				}
 				ctx.Player.Hand.Add(instance);
 				added++;
 			}
@@ -385,6 +444,9 @@ namespace FishEatFish.Battle.Card
 			
 			int shuffled = ctx.Player.ShuffleHandToDeck();
 			Log(ctx, $"你使用了{card.Name}，将手牌 {shuffled} 张洗入抽牌堆", LogType.System);
+
+			// ⚠️ **启灵：卡茜亚 L1「读心术」** —— 每洗入 1 张牌，卡茜亚获得 3 点狂气
+			EnlightenSystem.OnHandShuffledToDeck(ctx, shuffled);
 			
 			if (effect.DrawAfterShuffle && shuffled > 0)
 			{
@@ -654,27 +716,53 @@ namespace FishEatFish.Battle.Card
 			// ⚠️ **弃牌换护盾**（D73：温柯尔「精神重建」）：
 			//   「弃掉所有手牌，每弃掉 1 张牌获得的护盾提高 50%」
 			//   → 先弃牌（保留牌不弃），再按弃掉的张数放大护盾。
+			int discardedCount = 0;
 			if (effect.DiscardShieldBonusPercent > 0)
 			{
-				int discarded = ctx.Player.DiscardHandForShield();
-				if (discarded > 0)
+				discardedCount = ctx.Player.DiscardHandForShield();
+				if (discardedCount > 0)
 				{
 					// ⚠️ 先转 double 再算，避免 float 精度少一格（踩坑 §107 / §114）
-					double boosted = (double)shield * (1.0 + discarded * effect.DiscardShieldBonusPercent / 100.0);
+					double boosted = (double)shield * (1.0 + discardedCount * effect.DiscardShieldBonusPercent / 100.0);
 					shield = Mathf.CeilToInt((float)boosted);
-					Log(ctx, $"弃掉{discarded}张手牌，护盾提高{discarded * effect.DiscardShieldBonusPercent}%", LogType.System);
+					Log(ctx, $"弃掉{discardedCount}张手牌，护盾提高{discardedCount * effect.DiscardShieldBonusPercent}%", LogType.System);
 				}
 			}
 
 			ctx.Player.AddShield(shield);
+
+			// ⚠️ **启灵（命座）的额外护盾**（珊 L1 / 珊 L2 / 宁菲亚 L1）——
+			//   是「额外再给一份」，不是把卡面那个数放大 → 卡面显示的是卡自己的护盾，
+			//   战斗日志会单独写明启灵额外给了多少。
+			if (ctx.Adjust != null && ctx.Adjust.ExtraShield > 0)
+			{
+				ctx.Player.AddShield(ctx.Adjust.ExtraShield);
+				Log(ctx, $"启灵额外获得{ctx.Adjust.ExtraShield}点护盾", LogType.Shield);
+			}
+
 			Log(ctx, $"你使用了{card.Name}，获得{shield}点护盾", LogType.Shield);
+
+			// ⚠️ 启灵：护盾拿到**之后**才能算的那几条
+			//   （菲茵特 L2「护盾等量的反击」、温柯尔 L2「下回合护盾」）
+			EnlightenSystem.AfterShieldGained(ctx.BattleManager, card, ctx, shield, discardedCount);
 		}
 
 		/// <summary>怒气：给这张卡所属的角色（<c>value + perLevel × (等级 − 1)</c>，照参考游戏口径）</summary>
 		private static void ExecuteRage(Card card, CardEffect effect, CardEffectContext ctx)
 		{
-			int rage = CardLevelSystem.CalculateFixedValue(card.Level, effect.Value, effect.PerLevel);
+			// ⚠️ **唯一真相源** = <c>RageManager.GetRageForCard</c>（卡面文案与战斗结算同源）。
+			//    启灵里的「静态狂气倍率」（凯蒂古拉 L1）也在那个函数里算 → 两边一致。
+			int rage = RageManager.GetRageForCard(card);
 			if (rage <= 0) return;
+
+			// ⚠️ 启灵：额外狂气
+			//   （波吕克斯 L2「手中每有 1 张手牌」/ 徐 L2「共振3」/
+			//     卡斯托尔 L2「手中每有 1 张黑羽」/ 凯刻斯 L1「破碎沉戟」）
+			if (ctx.Adjust != null && ctx.Adjust.ExtraRage > 0)
+			{
+				rage += ctx.Adjust.ExtraRage;
+				Log(ctx, $"启灵额外获得{ctx.Adjust.ExtraRage}点狂气", LogType.System);
+			}
 
 			if (ctx.RageTarget != null)
 			{
@@ -856,7 +944,7 @@ namespace FishEatFish.Battle.Card
 		
 			int count = effect.ShuffleCount > 0 ? effect.ShuffleCount : 1;
 			int inserted = ctx.Player.InsertCardsToDeckTop(
-				effect.ShuffleCardId, count, effect.ShuffleCost, effect.ShuffleConsume, card.Level);
+				effect.ShuffleCardId, count, effect.ShuffleCost, effect.ShuffleConsume, card.Level, ctx.RageTarget);
 		
 			Log(ctx, $"你使用了{card.Name}，将 {inserted} 张「{effect.ShuffleCardId}」洗入抽牌堆", LogType.System);
 		}
@@ -1009,6 +1097,15 @@ namespace FishEatFish.Battle.Card
 
 			int level = card.Level;
 			float percent = effect.EffectivePercent;
+
+			// ⚠️ **启灵（命座）的静态伤害倍率**（凯蒂古拉 L1 ×1.5 / 宁菲亚 L2 ×1.5 / 庞托斯 L2 ×1.25）
+			//
+			//   ⚠️ **先乘百分比、再算数值** —— wiki 写的是「攻击力*10%（启灵1：攻击力*15%）」，
+			//   不是「算出来的数 ×1.5」。两种口径差 1 点（10% → 17 → 26 vs 15% → 26）。
+			//   → 放在**这里** → 卡面显示与战斗结算同源（不会出现「卡面写一套、战斗给另一套」）。
+			float multiplier = EnlightenSystem.GetStaticDamageMultiplier(card.CardId, card.OwnerEnlightenLevel);
+			if (multiplier != 1f) percent *= multiplier;
+
 			if (percent > 0 && attributes != null)
 			{
 				if (effect.IgnoreLevelScale)
@@ -1038,6 +1135,12 @@ namespace FishEatFish.Battle.Card
 			int level = card.Level;
 			int value = 0;
 			float percent = effect.EffectivePercent;
+
+			// ⚠️ **启灵（命座）的静态护盾倍率**（凯蒂古拉 L1 ×1.5 / 菲茵特 L2 ×1.25 / 凯刻斯 L2 ×1.2）
+			//   ⚠️ **先乘百分比、再算数值**（wiki：「防御力*10%（启灵2：防御力*12.5%）」）
+			float shieldMultiplier = EnlightenSystem.GetStaticShieldMultiplier(card.CardId, card.OwnerEnlightenLevel);
+			if (shieldMultiplier != 1f) percent *= shieldMultiplier;
+
 			if (percent > 0 && attributes != null)
 			{
 				value = CardLevelSystem.CalculateAttributeLinkedValue(level, attributes.Defense, percent / 100f);
@@ -1046,16 +1149,18 @@ namespace FishEatFish.Battle.Card
 			{
 				value = CardLevelSystem.CalculateAttributeLinkedValue(level, effect.Value, 1f);
 			}
-		
+
 			// ⚠️ **按「最大生命」算的那一部分**（D73：墨菲「圣女作成」：
 			//    「获得总计（最大生命 5% + [防御力*10%]）点护盾和 1 点算力。」）
 			//   → 本项目的「最大生命」= 体质（<c>MaxHealth =&gt; Constitution</c>）→ 基数取体质。
 			//   → 与 <c>Percent</c>（防御力百分比）**相加**，不是二选一。
 			if (effect.HealthPercent > 0 && attributes != null)
 			{
-				value += CardLevelSystem.CalculateAttributeLinkedValue(level, attributes.Constitution, effect.HealthPercent / 100f);
+				float healthPercent = effect.HealthPercent;
+				if (shieldMultiplier != 1f) healthPercent *= shieldMultiplier;
+				value += CardLevelSystem.CalculateAttributeLinkedValue(level, attributes.Constitution, healthPercent / 100f);
 			}
-		
+
 			if (value <= 0) return 0;
 
 			// ⚠️ **「施加的护盾提高 50%」**（诺缔拉灵知觉醒「维修大师」）
@@ -1093,9 +1198,16 @@ namespace FishEatFish.Battle.Card
 
 			int level = card.Level;
 			int value;
-			if (effect.Percent > 0 && attributes != null)
+
+			// ⚠️ **启灵（命座）的静态治疗倍率**（珈伦 L2「在糖霜里」：「蟾蜍炖菜」的回复生命提高 50%）
+			//   ⚠️ **先乘百分比、再算数值**（wiki：「体质*10%（启灵2：体质*15%）」）
+			float healMultiplier = EnlightenSystem.GetStaticHealMultiplier(card.CardId, card.OwnerEnlightenLevel);
+			float healPercent = effect.Percent;
+			if (healMultiplier != 1f) healPercent *= healMultiplier;
+
+			if (healPercent > 0 && attributes != null)
 			{
-				value = CardLevelSystem.CalculateAttributeLinkedValue(level, attributes.Constitution, effect.Percent / 100f);
+				value = CardLevelSystem.CalculateAttributeLinkedValue(level, attributes.Constitution, healPercent / 100f);
 			}
 			else if (effect.Value > 0)
 			{
@@ -1120,21 +1232,33 @@ namespace FishEatFish.Battle.Card
 			if (card == null || effect == null) return 0;
 
 			int level = card.Level;
+			int value = 0;
+
+			// ⚠️ **启灵（命座）的静态减益倍率**
+			//   （珈伦 L2「蟾蜍炖菜」的中毒 ×1.5 / 宁菲亚 L1「丧钟遥鸣」的中毒 ×2）
+			//   ⚠️ **先乘百分比、再算数值**（wiki：「攻击力*20%（启灵2：攻击力*30%）」）
+			float multiplier = EnlightenSystem.GetStaticDebuffMultiplier(card.CardId, effect.Debuff, card.OwnerEnlightenLevel);
+
 			// ⚠️ **按防御力算的百分比**（D72）：「降低 防御力×N% 点力量」这类减益。
 			//    基数是**施法者自己**的防御力（不是目标的）—— 否则卡面没法显示确切值。
 			if (effect.DefensePercent > 0 && attributes != null)
 			{
-				return CardLevelSystem.CalculateAttributeLinkedValue(level, attributes.Defense, effect.DefensePercent / 100f);
+				float defensePercent = effect.DefensePercent;
+				if (multiplier != 1f) defensePercent *= multiplier;
+				value = CardLevelSystem.CalculateAttributeLinkedValue(level, attributes.Defense, defensePercent / 100f);
 			}
-			if (effect.EffectivePercent > 0 && attributes != null)
+			else if (effect.EffectivePercent > 0 && attributes != null)
 			{
-				return CardLevelSystem.CalculateAttributeLinkedValue(level, attributes.Attack, effect.EffectivePercent / 100f);
+				float debuffPercent = effect.EffectivePercent;
+				if (multiplier != 1f) debuffPercent *= multiplier;
+				value = CardLevelSystem.CalculateAttributeLinkedValue(level, attributes.Attack, debuffPercent / 100f);
 			}
-			if (effect.Value > 0)
+			else if (effect.Value > 0)
 			{
-				return CardLevelSystem.CalculateAttributeLinkedValue(level, effect.Value, 1f);
+				value = CardLevelSystem.CalculateAttributeLinkedValue(level, effect.Value, 1f);
 			}
-			return 0;
+
+			return value;
 		}
 
 		/// <summary>

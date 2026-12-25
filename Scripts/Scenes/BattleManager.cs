@@ -6,6 +6,7 @@ using FishEatFish.Battle.Card;
 using FishEatFish.Battle.Effects.Buffs;
 using FishEatFish.Battle.CharacterSystem;
 using FishEatFish.Battle.EngravingSystem;
+using FishEatFish.Battle.Enlighten;
 using FishEatFish.Scenes;
 using FishEatFish.AI;
 using FishEatFish.Shop;
@@ -88,8 +89,40 @@ namespace FishEatFish.Scenes
 	private KeyOrderSelectionUI keyOrderSelectionUI;
 	private KeyOrderDescriptionUI keyOrderDescriptionUI;
 
+	// ==================== 对外只读入口（启灵系统要用） ====================
+
+	/// <summary>玩家（启灵系统要加护盾 / 抽牌 / 拿银钥能量）</summary>
+	public Player Player => player;
+
+	/// <summary>敌人列表（启灵系统要给前排敌人造成固定伤害、给全体挂减益）</summary>
+	public List<Enemy> Enemies => enemies;
+
+	/// <summary>队伍里的角色位置（启灵系统要读命座等级、记启灵计数）</summary>
+	public IReadOnlyList<CharacterPosition> CharacterPositions => characterPositions;
+
+	/// <summary>往战斗日志写一条消息（启灵系统用）</summary>
+	public void LogBattle(string message, LogType type = LogType.System)
+	{
+		AddMessage(message, type);
+	}
+
+	/// <summary>
+	/// **获得银钥能量**（不是「算力」—— 是银钥那一栏的数）。
+	/// 启灵（珈伦 L3 / 克莱门汀 L2）与狂气爆发都要用。
+	/// </summary>
+	public void AddSilverKeyAmount(int amount)
+	{
+		if (amount <= 0) return;
+		currentSilverKey = Mathf.Min(currentSilverKey + amount, silverKeyConfig.MaxStackSilverKey);
+		GD.Print($"[BattleManager] 获得 {amount} 点银钥能量（当前 {currentSilverKey}/{silverKeyConfig.MaxStackSilverKey}）");
+		UpdateSilverKeyUI();
+	}
+
 	public override void _Ready()
 	{
+		// ⚠️ **启灵（命座）的银钥能量接收口** —— 狂气爆发执行器拿不到战斗场景 → 走全局接收口
+		EnlightenSystem.SilverKeySink = AddSilverKeyAmount;
+
 		InitializeAttacker();
 		InitializeManagers();
 		InitializeUI();
@@ -97,6 +130,12 @@ namespace FishEatFish.Scenes
 		InitializeEnemies();
 		InitializeCards();
 		StartBattle();
+	}
+
+	public override void _ExitTree()
+	{
+		// 离开战斗 → 摘掉全局接收口（别让下一次战斗收到上一场的银钥）
+		EnlightenSystem.SilverKeySink = null;
 	}
 
 	/// <summary>
@@ -521,7 +560,19 @@ namespace FishEatFish.Scenes
 	}
 
 	/// <summary>
-	/// 初始化玩家属性
+	/// **死亡抵抗触发的回调**（启灵：菲茵特 L3「爱之摇篮」）。
+	/// </summary>
+	private void OnDeathResistanceTriggered(Player triggeredPlayer)
+	{
+		foreach (CharacterPosition pos in characterPositions)
+		{
+			if (pos == null) continue;
+			EnlightenSystem.OnDeathResistanceTriggered(this, pos);
+		}
+	}
+
+	/// <summary>
+	/// 初始化玩家
 	/// 属性来源：attacker（攻击体）或默认值
 	/// </summary>
 	private void InitializePlayer()
@@ -558,6 +609,10 @@ namespace FishEatFish.Scenes
 		}
 
 		player.CurrentHealth = player.MaxHealth;
+
+		// ⚠️ **启灵（命座）：死亡抵抗触发的回调**（菲茵特 L3「爱之摇篮」——
+		//   每次触发死亡抵抗时，对前排敌人造成 100% 反击的固定伤害）
+		player.OnDeathResistanceTriggered = OnDeathResistanceTriggered;
 
 		// 带着地图上的当前血量进战斗（血量在地图与战斗之间是同一份）
 		BattleTransitionManager transitionManager = BattleTransitionManager.Instance;
@@ -819,6 +874,11 @@ namespace FishEatFish.Scenes
 
 		battleEndRageHandler?.OnBattleStart();
 		AddMessage("战斗开始!", LogType.System);
+
+		// ⚠️ **启灵（命座）的战斗开始效果** ——
+		//   波吕克斯 L1「持灯神使」（置入 1 张「圣心」）、卡斯托尔 L1「囚于地底之鸟」（置入 1 张「黑羽」）
+		EnlightenSystem.OnBattleStart(this);
+
 		StartTurn();
 	}
 
@@ -834,6 +894,10 @@ namespace FishEatFish.Scenes
 
 		keyOrderManager.ResetTurnUsage();
 
+		// ⚠️ **启灵（命座）的回合开始效果** ——
+		//   清「本回合」计数 + 兑现温柯尔 L2 的「下回合护盾」
+		EnlightenSystem.OnTurnStart(this);
+
 		UpdateUI();
 		UpdateHandUI();
 		UpdateEnemyUI();
@@ -848,6 +912,11 @@ namespace FishEatFish.Scenes
 		if (!isPlayerTurn) return;
 
 		battleEndRageHandler?.OnTurnEnd(turnCount);
+
+		// ⚠️ **启灵（命座）的回合结束效果** ——
+		//   图鲁 L3 / 墨菲 L3（+5 狂气）、凯刻斯 L3（回复体质 7.5%）
+		EnlightenSystem.OnTurnEnd(this);
+
 		AddMessage("玩家结束了回合", LogType.System);
 		endTurnButton.Disabled = true;
 
@@ -919,12 +988,15 @@ namespace FishEatFish.Scenes
 
 			CardEffect effect = card.FindEffect(CardEffectType.RetainStack);
 			if (effect == null || effect.RetainStackMax <= 0) continue;
-			if (card.RetainStackCount >= effect.RetainStackMax) continue;
+
+			// ⚠️ **启灵（命座）**：珈伦 L1「女仆守则」——「静默守望」最大可叠加次数提高至 3
+			int maxStack = EnlightenSystem.GetRetainStackMax(card, effect);
+			if (card.RetainStackCount >= maxStack) continue;
 
 			card.RetainStackCount++;
 			card.RecalcCost();
 
-			AddMessage($"「{card.Name}」留在手中，算力消耗提高到 {card.Cost}，回复生命和护盾翻倍（叠加 {card.RetainStackCount}/{effect.RetainStackMax}）", LogType.System);
+			AddMessage($"「{card.Name}」留在手中，算力消耗提高到 {card.Cost}，回复生命和护盾翻倍（叠加 {card.RetainStackCount}/{maxStack}）", LogType.System);
 		}
 	}
 
@@ -1053,7 +1125,10 @@ namespace FishEatFish.Scenes
 			Attributes = card.LinkedAttributes,
 			RageTarget = ResolveRageTarget(card),
 			ResolveEnemyTarget = ResolveCardTarget,
-			Log = AddMessage
+			Log = AddMessage,
+			// ⚠️ 启灵（命座）要用战斗场景（拿敌人列表、加银钥能量、写日志）
+			BattleManager = this,
+			AddSilverKeyEnergy = AddSilverKeyAmount
 		};
 	}
 
@@ -1347,6 +1422,24 @@ namespace FishEatFish.Scenes
 			return;
 		}
 
+		// ⚠️ **启灵（命座）的临时降费**（波吕克斯 L2 / 卡斯托尔 L2）——
+		//   必须在扣费**之前**算 → 这张卡这一次的消耗才真的便宜。
+		//   ⚠️ 上一张牌留下的旧折扣要先清零（否则会叠着算）。
+		CharacterPosition cardOwner = ResolveCardOwner(card);
+		card.TempCostReduction = 0;
+		int costReduction = EnlightenSystem.GetCostReduction(card, cardOwner);
+		if (costReduction > 0)
+		{
+			card.TempCostReduction = costReduction;
+			card.RecalcCost();
+			AddMessage($"启灵：{card.Name} 算力消耗降低 {costReduction} 点（{card.Cost}）", LogType.System);
+		}
+
+		if (!isPlayerTurn || player.CurrentEnergy < card.Cost)
+		{
+			return;
+		}
+
 		player.CurrentEnergy -= card.Cost;
 		AddSilverKey(card.Cost);
 
@@ -1354,6 +1447,11 @@ namespace FishEatFish.Scenes
 		// 怒气 / 护盾 / 能量 / 治疗 / 抽牌 / 增益 / 减益 / 伤害 全由数据表的 effects[] 驱动，
 		// 词缀（保留 / 消耗）也在这一刻生效。
 		CardEffectContext effectContext = BuildEffectContext(card);
+
+		// ⚠️ **启灵（命座）的修正** —— 每次出牌只算一次
+		//   （「每回合只能触发 1 次」那类计数器会被重复消耗）。
+		effectContext.Adjust = EnlightenSystem.GetAdjust(card, cardOwner, player);
+
 		CardEffectEngine.Execute(card, card.Effects, effectContext, CardEffectTiming.OnPlay);
 		UpdateRageDisplay();
 
@@ -1408,6 +1506,19 @@ namespace FishEatFish.Scenes
 		UpdateHandUI();
 		UpdateBuffDebuffDisplay();
 		UpdateEnemyStatusIcons();
+
+		// ⚠️ **启灵（命座）的出牌后结算** ——
+		//   放在这里（牌已经离开手牌、消耗判定也过了）→
+		//   波吕克斯 L3「圣心」第 3 次打出消耗 / 詹金 L1+L2 / 徐 L1 / 菲茵特 L1 /
+		//   卡斯托尔 L2+L3 / 卡茜亚 L3 / 珈伦 L3
+		EnlightenSystem.AfterCardPlayed(this, card, cardOwner, effectContext.LastDamageTotal);
+
+		// 这次的临时降费只对这一张牌这一次生效 → 用完清零（否则留在手里的牌会一直便宜）
+		if (card.TempCostReduction != 0)
+		{
+			card.TempCostReduction = 0;
+			card.RecalcCost();
+		}
 
 		CheckGameOver();
 	}
@@ -1511,7 +1622,8 @@ namespace FishEatFish.Scenes
 			}
 
 			// ⚠️ 百分比口径的伤害要靠**卡上挂的角色属性**（否则伤害算成 0）
-			Card card = CharacterCardLoader.CreateInstance(id, owner.GetAttributes());
+			//   ⚠️ 同时挂上**归属 + 命座等级**（启灵）→ 静态倍率与卡面一致。
+			Card card = CharacterCardLoader.CreateInstance(id, owner.GetAttributes(), owner);
 			if (card == null)
 			{
 				GD.PrintErr($"[BattleManager] 调试补牌失败：数据表里没有卡牌 {id}");
@@ -1523,11 +1635,52 @@ namespace FishEatFish.Scenes
 
 			player.Hand.Add(card);
 			added++;
-			GD.Print($"[BattleManager] 调试补牌：{card.Name}（{card.CardId}，属主 {owner.Name}）");
+			GD.Print($"[BattleManager] 调试补牌：{card.Name}（{card.CardId}，属主 {owner.Name}，命座 {owner.EnlightenLevel}）");
 		}
 
 		if (added > 0) UpdateHandUI();
 		return added;
+	}
+
+	/// <summary>
+	/// **调试用**：打出手里指定 id 的卡（自动化测试 / 调试场景准备器用）。
+	///
+	/// 为什么需要：启灵（命座）的效果大多在**出牌那一刻**结算
+	/// （波吕克斯 L2 的额外狂气 / 徐 L2 的共振 / 卡斯托尔 L2 的黑羽计数 …），
+	/// 只看静态数值测不出来 —— 必须真的把这张牌打出去。
+	/// </summary>
+	/// <param name="cardId">要打出的卡牌 id</param>
+	/// <returns>打出了返回 true</returns>
+	public bool DebugPlayCardById(string cardId)
+	{
+		if (player == null || string.IsNullOrEmpty(cardId)) return false;
+
+		foreach (Card card in player.Hand.ToArray())
+		{
+			if (card == null || card.CardId != cardId) continue;
+
+			int index = player.Hand.IndexOf(card);
+			GD.Print($"[BattleManager] 调试出牌：{card.Name}（{card.CardId}，当前算力 {player.CurrentEnergy}，消耗 {card.Cost}）");
+			OnCardPlayed(card, index);
+			return true;
+		}
+
+		GD.PrintErr($"[BattleManager] 调试出牌失败：手里没有卡牌 {cardId}");
+		return false;
+	}
+
+	/// <summary>
+	/// **调试用**：结束当前回合（自动化测试 / 调试场景准备器用）。
+	///
+	/// 为什么需要：启灵里有一批效果是**回合末**结算的
+	/// （图鲁 L3 / 墨菲 L3 的 +5 狂气、凯刻斯 L3 的回合末回血），
+	/// 不真的结束回合就测不出来。
+	/// </summary>
+	public void DebugEndTurn()
+	{
+		GD.Print("[BattleManager] DebugEndTurn called");
+		EndTurn();
+		GD.Print("[BattleManager] DebugEndTurn completed");
 	}
 
 	/// <summary>找出队伍里拥有这张卡的角色（按数据表的 characterId 归属）</summary>

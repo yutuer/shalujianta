@@ -138,9 +138,23 @@ public partial class Attacker : Node
             // 直接搬过来会让卡面显示一个和实际不符的怒气数字 → 不搬（卡面改按实现口径显示）。
             card.RageGainPerLevel = 0;
 
+            // ⚠️ **归属角色**（D75 启灵）——
+            //   以前克隆完**没有设归属** → 这张卡在战斗里找不到主人：
+            //   狂气会掉到「第一个角色位置」上，启灵（命座）的倍率也认不出是谁的卡。
+            card.OwnerCharacterId = character.CharacterId;
+            card.OwnerName = character.Name;
+
+            // ⚠️ **命座等级**（D75 启灵）—— 静态型倍率靠它算（卡面与战斗同源）
+            card.OwnerEnlightenLevel = character.EnlightenLevel;
+
             // 卡牌挂上**它自己角色的属性** —— 伤害/护盾按「属性 × 百分比」算，
             // 卡面与战斗结算都走 Card.GetFinalDamage/GetFinalShield（同一个函数，不会漂）。
             card.LinkedAttributes = character.GetAttributes();
+
+            // ⚠️ **启灵（命座）落在卡上的静态效果**（D75）
+            //   艾尔瓦 L1「临战体势」视为防御 / 诺缔拉 L2「高热区禁入」获得预备1 /
+            //   墨菲 L1「螺湮逆流」获得保留 / 凯刻斯 L2「逆鳞之护」获得保留
+            FishEatFish.Battle.Enlighten.EnlightenSystem.ApplyToCard(card, character);
         }
         else
         {

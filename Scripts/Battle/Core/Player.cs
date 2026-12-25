@@ -1,3 +1,4 @@
+using System;
 using Godot;
 using System.Collections.Generic;
 using FishEatFish.Battle.Effects.Buffs;
@@ -125,6 +126,35 @@ public partial class Player : Node, IUnit
 				Hand.Add(card);
 			}
 		}
+	}
+
+	/// <summary>
+	/// **抽牌并返回新抽到的那些**（詹金 L2「金蝴蝶回忆」：
+	/// 「基础防御」抽 2 张牌，若不是詹金的卡牌则将其丢弃）。
+	///
+	/// 与 <see cref="DrawCards"/> 的区别：**返回抽到的牌**（调用方要按归属判断要不要丢弃）。
+	/// </summary>
+	public List<Card.Card> DrawCardsTracked(int count)
+	{
+		List<Card.Card> drawn = new List<Card.Card>();
+
+		for (int i = 0; i < count; i++)
+		{
+			if (Deck.Count == 0)
+			{
+				ShuffleDiscardIntoDeck();
+			}
+
+			if (Deck.Count > 0 && Hand.Count < MaxHandSize)
+			{
+				Card.Card card = Deck[0];
+				Deck.RemoveAt(0);
+				Hand.Add(card);
+				drawn.Add(card);
+			}
+		}
+
+		return drawn;
 	}
 
 	public void ShuffleDiscardIntoDeck()
@@ -279,8 +309,9 @@ public partial class Player : Node, IUnit
 	/// <param name="costOverride">覆盖算力消耗（-1 = 不覆盖）</param>
 	/// <param name="consume">是否附加「消耗」词缀（打出即销毁）</param>
 	/// <param name="level">洗进去那张卡的等级（0 = 沿用模板卡自身的等级）</param>
+	/// <param name="owner">这张衍生卡归属的角色（决定狂气 / 反击发给谁、命座倍率）</param>
 	/// <returns>实际洗入的张数</returns>
-	public int InsertCardsToDeckTop(string cardId, int count, int costOverride = -1, bool consume = false, int level = 0)
+	public int InsertCardsToDeckTop(string cardId, int count, int costOverride = -1, bool consume = false, int level = 0, CharacterPosition owner = null)
 	{
 		if (string.IsNullOrEmpty(cardId) || count <= 0) return 0;
 	
@@ -335,10 +366,20 @@ public partial class Player : Node, IUnit
 				}
 			}
 	
+			// ⚠️ **归属**：洗进去的衍生卡要挂上归属角色 ——
+			//   否则它的狂气 / 反击找不到人（「卡斯托尔的「黑羽」被别的角色打出」那种）。
+			if (owner?.Character != null)
+			{
+				instance.OwnerCharacterId = owner.Character.CharacterId;
+				instance.OwnerName = owner.Character.Name;
+				instance.OwnerEnlightenLevel = owner.Character.EnlightenLevel;
+				instance.LinkedAttributes = owner.Character.GetAttributes();
+			}
+
 			Deck.Insert(0, instance);
 			inserted++;
 		}
-	
+
 		GD.Print($"[Player] 洗入抽牌堆：「{cardId}」× {inserted}");
 		return inserted;
 	}
@@ -531,7 +572,17 @@ public partial class Player : Node, IUnit
 
 		// 「触发后下回合获得 2 点算力和抽 2 张牌」
 		AddStatusEffect(new DeathResistanceReviveEffect());
+
+		// ⚠️ **死亡抵抗触发的回调**（菲茵特 L3「爱之摇篮」：
+		//   每次触发死亡抵抗时，对前排敌人造成 100% 反击的固定伤害）
+		OnDeathResistanceTriggered?.Invoke(this);
 	}
+
+	/// <summary>
+	/// **死亡抵抗触发时的回调**（菲茵特 L3「爱之摇篮」）。
+	/// 由 <c>BattleManager</c> 挂上（它要拿战斗场景里的敌人列表）。
+	/// </summary>
+	public Action<Player> OnDeathResistanceTriggered;
 
 	public void TakeModifiedDamage(int damage, Enemy attacker)
 	{
@@ -561,6 +612,13 @@ public partial class Player : Node, IUnit
 
 	public void AddStatusEffect(StatusEffect effect)
 	{
+		// ⚠️ **免疫**（诺缔拉 L3「模糊的梦想」：释放后自身免疫脆弱、虚弱、易伤 1 回合）
+		if (effect != null && IsImmuneTo(effect.EffectName))
+		{
+			GD.Print($"[Immunity] 免疫生效：{effect.EffectName} 没有附加到玩家身上");
+			return;
+		}
+
 		StatusEffect existing = _statusEffects.Find(e => e.EffectName == effect.EffectName);
 		if (existing != null)
 		{
@@ -572,6 +630,60 @@ public partial class Player : Node, IUnit
 		effect.Initialize();
 		_statusEffects.Add(effect);
 		effect.OnApplyPlayer(this);
+	}
+
+	// ==================== 免疫（诺缔拉 L3） ====================
+
+	/// <summary>当前免疫的减益名（区分大小写，按状态对象的 EffectName 比对）</summary>
+	private readonly HashSet<string> _immuneDebuffNames = new HashSet<string>();
+
+	/// <summary>免疫还剩几个回合（0 = 不免疫）</summary>
+	private int _immunityTurns = 0;
+
+	/// <summary>
+	/// **获得免疫** —— 诺缔拉 L3「模糊的梦想」：
+	/// 「整装待发」释放后自身免疫脆弱、虚弱、易伤 1 回合。
+	/// </summary>
+	/// <param name="effectNames">要免疫的状态名</param>
+	/// <param name="turns">免疫几个回合</param>
+	public void SetImmunity(IEnumerable<string> effectNames, int turns)
+	{
+		_immuneDebuffNames.Clear();
+		if (effectNames != null)
+		{
+			foreach (string name in effectNames)
+			{
+				if (!string.IsNullOrEmpty(name)) _immuneDebuffNames.Add(name);
+			}
+		}
+
+		_immunityTurns = turns > 0 ? turns : 0;
+
+		// 已经挂着的同名减益也一并去掉（「免疫」= 现在没有，之后也不会有）
+		foreach (StatusEffect status in _statusEffects.ToArray())
+		{
+			if (status == null) continue;
+			if (!_immuneDebuffNames.Contains(status.EffectName)) continue;
+			RemoveStatusEffect(status);
+		}
+
+		GD.Print($"[Immunity] 获得免疫（{_immunityTurns} 回合）：{string.Join("、", _immuneDebuffNames)}");
+	}
+
+	/// <summary>当前是否免疫某个状态</summary>
+	public bool IsImmuneTo(string effectName)
+	{
+		if (_immunityTurns <= 0) return false;
+		if (string.IsNullOrEmpty(effectName)) return false;
+		return _immuneDebuffNames.Contains(effectName);
+	}
+
+	/// <summary>清掉免疫</summary>
+	public void ClearImmunity()
+	{
+		if (_immunityTurns <= 0 && _immuneDebuffNames.Count == 0) return;
+		_immunityTurns = 0;
+		_immuneDebuffNames.Clear();
 	}
 
 	public void RemoveStatusEffect(StatusEffect effect)
@@ -587,6 +699,17 @@ public partial class Player : Node, IUnit
 		foreach (StatusEffect effect in _statusEffects.ToArray())
 		{
 			effect.OnTurnStartPlayer(this);
+		}
+
+		// ⚠️ **免疫倒计时**（诺缔拉 L3）—— 「1 回合」= 到下一个玩家回合开始为止
+		if (_immunityTurns > 0)
+		{
+			_immunityTurns--;
+			if (_immunityTurns <= 0)
+			{
+				GD.Print("[Immunity] 免疫已结束");
+				ClearImmunity();
+			}
 		}
 	}
 

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using FishEatFish.Battle.Card;
 using FishEatFish.Battle.Core;
 using FishEatFish.Battle.CharacterSystem;
+using FishEatFish.Battle.Enlighten;
 
 public partial class RageManager : Node
 {
@@ -33,7 +34,21 @@ public partial class RageManager : Node
 
         // 唯一真相源 = 效果列表里的 rage 条目 → 怒气 = value + perLevel × (等级 − 1)
         CardEffect effect = card.FindEffect(CardEffectType.Rage);
-        if (effect != null) return CardLevelSystem.CalculateFixedValue(card.Level, effect.Value, effect.PerLevel);
+        if (effect != null)
+        {
+            int rage = CardLevelSystem.CalculateFixedValue(card.Level, effect.Value, effect.PerLevel);
+
+            // ⚠️ **启灵（命座）的静态狂气倍率**（凯蒂古拉 L1「不熄之焰」：
+            //   「打击」、「防御」造成的狂气提高 50%）——
+            //   放在这里 → **卡面文案与战斗结算同源**（不会出现「卡面写 5、战斗给 8」）。
+            float multiplier = EnlightenSystem.GetStaticRageMultiplier(card.CardId, card.OwnerEnlightenLevel);
+            if (multiplier != 1f)
+            {
+                rage = Mathf.CeilToInt(rage * multiplier);
+            }
+
+            return rage;
+        }
 
         // ⚠️ **没有 rage 条目 = 这张卡不给怒气**（参考游戏口径：只有基本卡与灵知觉醒卡给）。
         //    以前这里会「按卡位兜底」（攻击牌 15 / 防御牌 10）——

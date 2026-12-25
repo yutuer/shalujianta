@@ -137,6 +137,60 @@ public partial class CharacterPosition : Node2D
         GD.Print($"[CharacterPosition] {Character?.Name} 获得 {amount} 层{CardStackIds.DisplayName(stackId)}（当前 {GetStack(stackId)} 层）");
     }
 
+    // ==================== 启灵（命座）状态 ====================
+
+    /// <summary>
+    /// **启灵的运行时状态** —— 命座带来的、需要跨出牌 / 跨回合记着的那些计数。
+    ///
+    /// 为什么不用 <see cref="_stacks"/>（层数表）：那套是「给玩家看的 buff 层数」
+    /// （罪印 / 触腕 / 胚胎融合），会进状态图标；这里是**内部计数**
+    /// （「布朗出动！」释放了几次、「黑羽」本回合打了几张 …），不该出现在界面上。
+    ///
+    /// ⚠️ key 以 <c>turn.</c> 开头的**每回合开始清零**（<c>battle.</c> 开头的整场战斗有效）。
+    /// </summary>
+    private readonly Dictionary<string, float> _enlightenCounters = new Dictionary<string, float>();
+
+    /// <summary>取启灵计数（没有就是 0）</summary>
+    public float GetEnlightenCounter(string key)
+    {
+        if (string.IsNullOrEmpty(key)) return 0f;
+        return _enlightenCounters.TryGetValue(key, out float value) ? value : 0f;
+    }
+
+    /// <summary>加启灵计数</summary>
+    public void AddEnlightenCounter(string key, float amount)
+    {
+        if (string.IsNullOrEmpty(key) || amount == 0f) return;
+        _enlightenCounters[key] = GetEnlightenCounter(key) + amount;
+    }
+
+    /// <summary>设置启灵计数</summary>
+    public void SetEnlightenCounter(string key, float value)
+    {
+        if (string.IsNullOrEmpty(key)) return;
+        _enlightenCounters[key] = value;
+    }
+
+    /// <summary>清掉所有「本回合」的启灵计数（key 以 <c>turn.</c> 开头）</summary>
+    public void ResetTurnEnlightenCounters()
+    {
+        List<string> turnKeys = new List<string>();
+        foreach (string key in _enlightenCounters.Keys)
+        {
+            if (key.StartsWith("turn.")) turnKeys.Add(key);
+        }
+        foreach (string key in turnKeys)
+        {
+            _enlightenCounters.Remove(key);
+        }
+    }
+
+    /// <summary>清掉全部启灵计数（战斗开始时调用）</summary>
+    public void ResetBattleEnlightenCounters()
+    {
+        _enlightenCounters.Clear();
+    }
+
     // ==================== 反击（诺缔拉）：挂在角色身上的 buff ====================
 
     /// <summary>

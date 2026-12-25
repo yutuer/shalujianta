@@ -1,6 +1,7 @@
 using Godot;
 using System.Collections.Generic;
 using FishEatFish.Battle.CharacterSystem;
+using FishEatFish.Battle.Enlighten;
 using FishEatFish.Scenes;
 
 namespace FishEatFish.Scenes
@@ -29,6 +30,12 @@ namespace FishEatFish.Scenes
         private List<Label> _slotLabels = new List<Label>();
         private Label _keyOrderNameLabel;
         private Label _keyOrderDescLabel;
+
+        /// <summary>每个角色的「命座」按钮（循环切换用）</summary>
+        private readonly Dictionary<string, Button> _enlightenButtons = new Dictionary<string, Button>();
+
+        /// <summary>每个角色的「命座名称」标签</summary>
+        private readonly Dictionary<string, Label> _enlightenLabels = new Dictionary<string, Label>();
 
         public override void _Ready()
         {
@@ -158,10 +165,75 @@ namespace FishEatFish.Scenes
             statsLabel.AddThemeFontSizeOverride("font_size", 14);
             infoContainer.AddChild(statsLabel);
 
+            // ⚠️ **启灵（命座）按钮**（D75）——
+            //   每个角色卡上一个「命座 0/3」的循环按钮（0 → 1 → 2 → 3 → 0）。
+            //   选中的等级写在角色实例上 → 跟着 <c>GlobalData.SelectedCharacters</c> 进战斗。
+            //   ⚠️ 这是**动态生成的列表项**（角色数量可变）→ 允许在代码里建 UI。
+            Button enlightenButton = new Button();
+            enlightenButton.Text = GetEnlightenButtonText(character);
+            enlightenButton.AddThemeFontSizeOverride("font_size", 13);
+            CharacterDefinition capturedForEnlighten = character;
+            enlightenButton.Pressed += () => CycleEnlightenLevel(capturedForEnlighten);
+            infoContainer.AddChild(enlightenButton);
+            _enlightenButtons[character.CharacterId] = enlightenButton;
+
+            Label enlightenLabel = new Label();
+            enlightenLabel.Text = GetEnlightenNameText(character);
+            enlightenLabel.HorizontalAlignment = HorizontalAlignment.Center;
+            enlightenLabel.Modulate = new Color(0.85f, 0.78f, 0.5f);
+            enlightenLabel.AddThemeFontSizeOverride("font_size", 12);
+            infoContainer.AddChild(enlightenLabel);
+            _enlightenLabels[character.CharacterId] = enlightenLabel;
+
             CharacterDefinition capturedChar = character;
             card.GuiInput += (InputEvent @event) => OnCardInput(@event, capturedChar);
 
             _characterContainer.AddChild(card);
+        }
+
+        /// <summary>
+        /// **命座按钮的文案** —— 「命座 2/3」。
+        /// </summary>
+        private static string GetEnlightenButtonText(CharacterDefinition character)
+        {
+            int max = Mathf.Max(1, character.GetMaxEnlightenLevel());
+            return $"命座 {character.EnlightenLevel}/{max}";
+        }
+
+        /// <summary>
+        /// **命座名称的文案** —— 本体 / 「L2 救世光焰」。
+        /// </summary>
+        private static string GetEnlightenNameText(CharacterDefinition character)
+        {
+            if (character.EnlightenLevel <= 0) return "本体";
+
+            EnlightenLevelInfo info = EnlightenConfig.GetLevel(character.CharacterId, character.EnlightenLevel);
+            if (info == null) return $"L{character.EnlightenLevel}";
+            return $"L{info.Level} {info.Name}";
+        }
+
+        /// <summary>
+        /// **循环切换命座等级**（0 → 1 → 2 → 3 → 0）。
+        /// </summary>
+        private void CycleEnlightenLevel(CharacterDefinition character)
+        {
+            if (character == null) return;
+
+            int max = Mathf.Max(1, character.GetMaxEnlightenLevel());
+            character.EnlightenLevel = (character.EnlightenLevel + 1) % (max + 1);
+
+            GD.Print($"[CharacterSelection] {character.Name} 命座等级 → {character.EnlightenLevel}");
+
+            if (_enlightenButtons.TryGetValue(character.CharacterId, out Button button))
+            {
+                button.Text = GetEnlightenButtonText(character);
+            }
+            if (_enlightenLabels.TryGetValue(character.CharacterId, out Label label))
+            {
+                label.Text = GetEnlightenNameText(character);
+            }
+
+            UpdateStats();
         }
 
         private void OnCardInput(InputEvent @event, CharacterDefinition character)

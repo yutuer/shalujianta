@@ -329,7 +329,7 @@
                     "type": "debuff",
                     "debuff": "poison",
                     "target": "allEnemies",
-                    "percent": 30,
+                    "percent": 20,
                     "duration": 99
                 },
                 {
@@ -341,7 +341,7 @@
                 },
                 {
                     "type": "heal",
-                    "percent": 15
+                    "percent": 10
                 },
                 {
                     "type": "retain"

@@ -2,6 +2,8 @@ using Godot;
 using System.Collections.Generic;
 using FishEatFish.Battle.Card;
 using FishEatFish.Battle.CharacterSystem;
+using FishEatFish.Battle.Enlighten;
+using FishEatFish.Scenes;
 
 namespace FishEatFish.UI.CharacterGallery
 {
@@ -192,6 +194,7 @@ namespace FishEatFish.UI.CharacterGallery
 			}
 
 			_characters = CharacterDefinition.GetPlayableCharacters();
+			SyncEnlightenLevels();
 			if (_countLabel != null) _countLabel.Text = $"共 {_characters.Count} 名";
 
 			PackedScene itemScene = ResourceLoader.Load<PackedScene>(ItemScenePath);
@@ -214,6 +217,28 @@ namespace FishEatFish.UI.CharacterGallery
 			GD.Print($"[CharacterGallery] 列出 {_characters.Count} 名可玩角色");
 
 			if (_characters.Count > 0) OnCharacterSelected(_characters[0]);
+		}
+
+		/// <summary>
+		/// **把队伍里角色的命座等级同步过来**（D75 启灵）——
+		/// 「角色一览」列的是**新建的角色实例**（默认 0 命），
+		/// 所以要把选人界面设好的等级按角色 id 抄过来，界面上才显示得对。
+		/// </summary>
+		private void SyncEnlightenLevels()
+		{
+			if (GlobalData.SelectedCharacters == null) return;
+
+			foreach (CharacterDefinition selected in GlobalData.SelectedCharacters)
+			{
+				if (selected == null) continue;
+
+				foreach (CharacterDefinition character in _characters)
+				{
+					if (character == null) continue;
+					if (character.CharacterId != selected.CharacterId) continue;
+					character.EnlightenLevel = selected.EnlightenLevel;
+				}
+			}
 		}
 
 		/// <summary>选中某个角色 → 刷新立绘与右侧信息栏</summary>
@@ -252,8 +277,22 @@ namespace FishEatFish.UI.CharacterGallery
 				_statsLabel.Text =
 					$"体质　{character.BaseConstitution}\n" +
 					$"攻击　{character.BaseAttack}\n" +
-					$"防御　{character.BaseDefense}";
+					$"防御　{character.BaseDefense}\n" +
+					$"命座　{GetEnlightenText(character)}";
 			}
+		}
+
+		/// <summary>
+		/// **命座的一行文案**（D75 启灵）—— 「2 / 3（救世光焰）」/「本体」。
+		/// </summary>
+		private static string GetEnlightenText(CharacterDefinition character)
+		{
+			int max = Mathf.Max(1, character.GetMaxEnlightenLevel());
+			if (character.EnlightenLevel <= 0) return $"本体（0 / {max}）";
+
+			EnlightenLevelInfo info = EnlightenConfig.GetLevel(character.CharacterId, character.EnlightenLevel);
+			string name = info != null ? info.Name : "";
+			return $"{character.EnlightenLevel} / {max}（{name}）";
 		}
 
 		// ==================== 属性详情弹窗 ====================

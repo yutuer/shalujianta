@@ -129,6 +129,25 @@ public partial class CharacterDefinition : Resource
     [Export]
     public string UltimateSkillId;
 
+    /// <summary>
+    /// **启灵（命座）等级** —— 0 = 本体，1~3 = 三次命座强化。
+    ///
+    /// ⚠️ 本轮只做启灵 1~3（wiki 里的「+7 超限爆发增益」「+15 之后」以后再说）。
+    /// 名字与描述在 <c>Data/enlighten.json</c>，战斗里的实际效果在
+    /// <c>Scripts/Battle/Enlighten/EnlightenSystem.cs</c>。
+    ///
+    /// ⚠️ 选人界面可以调它（每个角色卡上一个「命座 0/3」的循环按钮），
+    /// 值跟着 <c>GlobalData.SelectedCharacters</c> 进战斗。
+    /// </summary>
+    [Export]
+    public int EnlightenLevel = 0;
+
+    /// <summary>这个角色配置到的最高启灵等级（0 = 没配）</summary>
+    public int GetMaxEnlightenLevel()
+    {
+        return FishEatFish.Battle.Enlighten.EnlightenConfig.GetMaxLevel(CharacterId);
+    }
+
     public CharacterAttributes GetAttributes()
     {
         var attributes = new CharacterAttributes();

@@ -349,8 +349,10 @@ public class CharacterCardLoader
     /// </summary>
     /// <param name="cardId">卡牌 id</param>
     /// <param name="attributes">该卡所属角色的属性（可为 null）</param>
+    /// <param name="owner">该卡所属的**角色**（可为 null）——
+    /// ⚠️ 传了就会挂上归属 + **命座等级**（启灵），并把启灵的静态效果落到卡上</param>
     /// <returns>独立副本；查不到返回 null</returns>
-    public static FishEatFish.Battle.Card.Card CreateInstance(string cardId, CharacterAttributes attributes = null)
+    public static FishEatFish.Battle.Card.Card CreateInstance(string cardId, CharacterAttributes attributes = null, CharacterDefinition owner = null)
     {
         if (!TryGetCharacterCard(cardId, out FishEatFish.Battle.Card.Card template))
         {
@@ -359,6 +361,15 @@ public class CharacterCardLoader
         }
 
         FishEatFish.Battle.Card.Card instance = template.Clone();
+
+        if (owner != null)
+        {
+            instance.OwnerCharacterId = owner.CharacterId;
+            instance.OwnerName = owner.Name;
+            instance.OwnerEnlightenLevel = owner.EnlightenLevel;
+            FishEatFish.Battle.Enlighten.EnlightenSystem.ApplyToCard(instance, owner);
+        }
+
         if (attributes != null)
         {
             instance.LinkedAttributes = attributes;
